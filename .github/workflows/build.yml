@@ -18,7 +18,7 @@ env:
 jobs:
   prepare:
     name: Prepare build
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
 
     outputs:
       git_version: ${{ steps.version.outputs.git_version }}
@@ -32,7 +32,7 @@ jobs:
   build:
     name: Ubuntu ${{ matrix.ubuntu }} / ${{ matrix.arch }}
     needs: prepare
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
 
     strategy:
       fail-fast: false
