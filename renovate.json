@@ -13,14 +13,14 @@
       "matchStrings": [
         "GIT_VERSION:\\s*(?<currentValue>v\\d+\\.\\d+\\.\\d+)"
       ],
-      "datasourceTemplate": "github-releases",
+      "datasourceTemplate": "github-tags",
       "packageNameTemplate": "git/git",
       "versioningTemplate": "semver-coerced"
     }
   ],
   "packageRules": [
     {
-      "description": "Only stable Git releases",
+      "description": "Only stable Git tags",
       "matchPackageNames": ["git/git"],
       "allowedVersions": "/^v\\d+\\.\\d+\\.\\d+$/",
       "ignoreUnstable": true
