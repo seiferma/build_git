@@ -12,7 +12,7 @@ permissions:
   contents: read
 
 env:
-  GIT_VERSION: v2.53.0
+  GIT_VERSION: v2.53.1
   CHROOT: /srv/chroot/git-build
 
 jobs:
