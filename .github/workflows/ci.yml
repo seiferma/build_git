@@ -1,0 +1,20 @@
+
+name: Git CI
+
+on:
+  push:
+    branches:
+      - '**'
+      - '!main'
+
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build Git
+    uses: ./.github/workflows/build-git.yml
+    permissions:
+      contents: read

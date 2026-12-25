@@ -1,12 +1,12 @@
 
-name: Build Git with schroot
+name: Build Git binaries
 
 on:
-  workflow_dispatch:
-
-  push:
-    branches:
-      - main
+  workflow_call:
+    outputs:
+      git_version:
+        description: "Git version built"
+        value: ${{ jobs.prepare.outputs.git_version }}
 
 permissions:
   contents: read
@@ -16,8 +16,22 @@ env:
   CHROOT: /srv/chroot/git-build
 
 jobs:
+  prepare:
+    name: Prepare build
+    runs-on: ubuntu-24.04
+
+    outputs:
+      git_version: ${{ steps.version.outputs.git_version }}
+
+    steps:
+      - name: Export Git version
+        id: version
+        run: |
+          echo "git_version=$GIT_VERSION" >> "$GITHUB_OUTPUT"
+
   build:
     name: Ubuntu ${{ matrix.ubuntu }} / ${{ matrix.arch }}
+    needs: prepare
     runs-on: ubuntu-24.04
 
     strategy:
@@ -51,7 +65,7 @@ jobs:
     steps:
 
       # --------------------------------------------------
-      # Install host dependencies
+      # Host dependencies
       # --------------------------------------------------
 
       - name: Install host dependencies
@@ -182,7 +196,7 @@ jobs:
           fi
 
       # --------------------------------------------------
-      # Verify OpenSSL development headers
+      # Verify OpenSSL headers
       # --------------------------------------------------
 
       - name: Verify OpenSSL headers
@@ -215,7 +229,7 @@ jobs:
             git-src
 
       # --------------------------------------------------
-      # Create ARM64 curl-config wrapper
+      # Prepare ARM64 curl configuration
       # --------------------------------------------------
 
       - name: Prepare ARM64 curl configuration
@@ -311,7 +325,6 @@ jobs:
 
       # --------------------------------------------------
       # Install Git
-      # Keep build flags identical to build step
       # --------------------------------------------------
 
       - name: Install Git
@@ -394,15 +407,10 @@ jobs:
           file staging/usr/bin/git
 
           if [[ "$TARGET_ARCH" == "arm64" ]]; then
-
             file staging/usr/bin/git | grep -q 'ARM aarch64'
-
           else
-
             file staging/usr/bin/git | grep -q 'x86-64'
-
             staging/usr/bin/git --version
-
           fi
 
       # --------------------------------------------------
@@ -410,16 +418,10 @@ jobs:
       # --------------------------------------------------
 
       - name: Verify linked libraries
-        env:
-          TARGET_ARCH: ${{ matrix.arch }}
         run: |
           set -eux
 
-          if [[ "$TARGET_ARCH" == "arm64" ]]; then
-            readelf -d staging/usr/bin/git
-          else
-            ldd staging/usr/bin/git
-          fi
+          readelf -d staging/usr/bin/git
 
       # --------------------------------------------------
       # Package
