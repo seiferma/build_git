@@ -32,7 +32,7 @@ jobs:
   build:
     name: Ubuntu ${{ matrix.ubuntu }} / ${{ matrix.arch }}
     needs: prepare
-    runs-on: ubuntu-26.04
+    runs-on: ${{ matrix.runner }}
 
     strategy:
       fail-fast: false
@@ -41,26 +41,32 @@ jobs:
           - ubuntu: "22.04"
             codename: jammy
             arch: amd64
+            runner: ubuntu-26.04
 
           - ubuntu: "22.04"
             codename: jammy
             arch: arm64
+            runner: ubuntu-26.04-arm
 
           - ubuntu: "24.04"
             codename: noble
             arch: amd64
+            runner: ubuntu-26.04
 
           - ubuntu: "24.04"
             codename: noble
             arch: arm64
+            runner: ubuntu-26.04-arm
 
           - ubuntu: "26.04"
             codename: resolute
             arch: amd64
+            runner: ubuntu-26.04
 
           - ubuntu: "26.04"
             codename: resolute
             arch: arm64
+            runner: ubuntu-26.04-arm
 
     steps:
 
@@ -80,24 +86,31 @@ jobs:
             ubuntu-keyring
 
       # --------------------------------------------------
-      # Create Ubuntu schroot
+      # Create Ubuntu chroot
       # --------------------------------------------------
 
       - name: Create Ubuntu chroot
         env:
           CODENAME: ${{ matrix.codename }}
           UBUNTU_VERSION: ${{ matrix.ubuntu }}
+          TARGET_ARCH: ${{ matrix.arch }}
         run: |
           set -eux
 
           sudo mkdir -p "$CHROOT"
 
+          if [[ "$TARGET_ARCH" == "arm64" ]]; then
+            REPOSITORY="http://ports.ubuntu.com/ubuntu-ports"
+          else
+            REPOSITORY="http://archive.ubuntu.com/ubuntu"
+          fi
+
           sudo debootstrap \
-            --arch=amd64 \
+            --arch="$TARGET_ARCH" \
             --variant=buildd \
             "$CODENAME" \
             "$CHROOT" \
-            http://archive.ubuntu.com/ubuntu/
+            "$REPOSITORY"
 
           sudo tee /etc/schroot/chroot.d/git-build.conf <<EOF
           [git-build]
@@ -117,102 +130,57 @@ jobs:
       - name: Configure chroot repositories
         env:
           CODENAME: ${{ matrix.codename }}
+          TARGET_ARCH: ${{ matrix.arch }}
         run: |
           set -eux
 
+          if [[ "$TARGET_ARCH" == "arm64" ]]; then
+            REPOSITORY="http://ports.ubuntu.com/ubuntu-ports"
+          else
+            REPOSITORY="http://archive.ubuntu.com/ubuntu"
+          fi
+
           sudo schroot -c git-build -u root -- \
-            env CODENAME="$CODENAME" bash -c '
-              set -eux
+            env \
+              CODENAME="$CODENAME" \
+              TARGET_ARCH="$TARGET_ARCH" \
+              REPOSITORY="$REPOSITORY" \
+              bash -c '
+                set -eux
 
-              rm -f /etc/apt/sources.list.d/ubuntu.sources
+                rm -f /etc/apt/sources.list.d/ubuntu.sources
 
-              cat > /etc/apt/sources.list <<EOF
-          deb [arch=amd64] http://archive.ubuntu.com/ubuntu ${CODENAME} main universe
-          deb [arch=amd64] http://archive.ubuntu.com/ubuntu ${CODENAME}-updates main universe
-          deb [arch=amd64] http://archive.ubuntu.com/ubuntu ${CODENAME}-security main universe
-
-          deb [arch=arm64] http://ports.ubuntu.com/ubuntu-ports ${CODENAME} main universe
-          deb [arch=arm64] http://ports.ubuntu.com/ubuntu-ports ${CODENAME}-updates main universe
-          deb [arch=arm64] http://ports.ubuntu.com/ubuntu-ports ${CODENAME}-security main universe
+                cat > /etc/apt/sources.list <<EOF
+          deb [arch=${TARGET_ARCH}] ${REPOSITORY} ${CODENAME} main universe
+          deb [arch=${TARGET_ARCH}] ${REPOSITORY} ${CODENAME}-updates main universe
+          deb [arch=${TARGET_ARCH}] ${REPOSITORY} ${CODENAME}-security main universe
           EOF
 
-              apt-get update
-            '
-
-      # --------------------------------------------------
-      # Enable ARM64 multiarch
-      # --------------------------------------------------
-
-      - name: Enable ARM64 architecture
-        if: matrix.arch == 'arm64'
-        run: |
-          set -eux
-
-          sudo schroot -c git-build -u root -- \
-            dpkg --add-architecture arm64
-
-          sudo schroot -c git-build -u root -- \
-            apt-get update
+                apt-get update
+              '
 
       # --------------------------------------------------
       # Install build dependencies
       # --------------------------------------------------
 
       - name: Install build dependencies
-        env:
-          TARGET_ARCH: ${{ matrix.arch }}
         run: |
           set -eux
-
-          if [[ "$TARGET_ARCH" == "arm64" ]]; then
-
-            sudo schroot -c git-build -u root -- \
-              apt-get install -y \
-                build-essential \
-                gcc-aarch64-linux-gnu \
-                binutils-aarch64-linux-gnu \
-                libc6-dev-arm64-cross \
-                pkg-config \
-                perl \
-                gettext \
-                libcurl4-openssl-dev:arm64 \
-                libssl-dev:arm64 \
-                zlib1g-dev:arm64 \
-                libexpat1-dev:arm64
-
-          else
-
-            sudo schroot -c git-build -u root -- \
-              apt-get install -y \
-                build-essential \
-                pkg-config \
-                perl \
-                gettext \
-                libcurl4-openssl-dev \
-                libssl-dev \
-                zlib1g-dev \
-                libexpat1-dev
-
-          fi
-
-      # --------------------------------------------------
-      # Verify OpenSSL headers
-      # --------------------------------------------------
-
-      - name: Verify OpenSSL headers
-        env:
-          TARGET_ARCH: ${{ matrix.arch }}
-        run: |
-          set -eux
-
-          if [[ "$TARGET_ARCH" == "arm64" ]]; then
-            HEADER="/usr/include/aarch64-linux-gnu/openssl/opensslconf.h"
-          else
-            HEADER="/usr/include/x86_64-linux-gnu/openssl/opensslconf.h"
-          fi
 
           sudo schroot -c git-build -u root -- \
-            test -f "$HEADER"
+            apt-get install -y \
+              build-essential \
+              pkg-config \
+              perl \
+              gettext \
+              rustc \
+              cargo \
+              libcurl4-openssl-dev \
+              libssl-dev \
+              zlib1g-dev \
+              libexpat1-dev \
+              file \
+              binutils
 
       # --------------------------------------------------
       # Checkout Git source
@@ -229,107 +197,36 @@ jobs:
             git-src
 
       # --------------------------------------------------
-      # Prepare ARM64 curl configuration
-      # --------------------------------------------------
-
-      - name: Prepare ARM64 curl configuration
-        if: matrix.arch == 'arm64'
-        run: |
-          set -eux
-
-          cat > git-src/curl-config-arm64 <<'EOF'
-          #!/bin/sh
-
-          case "$1" in
-            --cflags)
-              exec pkg-config --cflags libcurl
-              ;;
-            --libs)
-              exec pkg-config --libs libcurl
-              ;;
-            --version)
-              exec pkg-config --modversion libcurl
-              ;;
-            *)
-              echo "Unsupported curl-config option: $1" >&2
-              exit 1
-              ;;
-          esac
-          EOF
-
-          chmod +x git-src/curl-config-arm64
-
-      # --------------------------------------------------
       # Build Git
       # --------------------------------------------------
 
       - name: Build Git
-        env:
-          TARGET_ARCH: ${{ matrix.arch }}
         run: |
           set -eux
 
           BUILD_DIR="$GITHUB_WORKSPACE/git-src"
 
-          if [[ "$TARGET_ARCH" == "arm64" ]]; then
+          sudo schroot -c git-build -u root -- \
+            env BUILD_DIR="$BUILD_DIR" bash -c '
+              set -eux
 
-            sudo schroot -c git-build -u root -- \
-              env BUILD_DIR="$BUILD_DIR" bash -c '
-                set -eux
+              cd "$BUILD_DIR"
 
-                cd "$BUILD_DIR"
+              export CFLAGS="-O2"
+              export CPPFLAGS=""
+              export LDFLAGS=""
 
-                export CC=aarch64-linux-gnu-gcc
-                export AR=aarch64-linux-gnu-ar
-                export RANLIB=aarch64-linux-gnu-ranlib
-                export STRIP=aarch64-linux-gnu-strip
-                export CROSS_COMPILE=aarch64-linux-gnu-
-
-                export PKG_CONFIG_LIBDIR=/usr/lib/aarch64-linux-gnu/pkgconfig:/usr/share/pkgconfig
-                export PKG_CONFIG_ALLOW_CROSS=1
-
-                export CFLAGS="-O2 -I/usr/include/aarch64-linux-gnu"
-                export CPPFLAGS="-I/usr/include/aarch64-linux-gnu"
-                export LDFLAGS="-L/usr/lib/aarch64-linux-gnu"
-
-                make -j"$(nproc)" \
-                  prefix=/usr \
-                  CC="$CC" \
-                  AR="$AR" \
-                  RANLIB="$RANLIB" \
-                  STRIP="$STRIP" \
-                  CROSS_COMPILE="$CROSS_COMPILE" \
-                  CURL_CONFIG="$BUILD_DIR/curl-config-arm64" \
-                  NO_TCLTK=YesPlease
-              '
-
-          else
-
-            sudo schroot -c git-build -u root -- \
-              env BUILD_DIR="$BUILD_DIR" bash -c '
-                set -eux
-
-                cd "$BUILD_DIR"
-
-                export CFLAGS="-O2"
-                export CPPFLAGS=""
-                export LDFLAGS=""
-
-                make -j"$(nproc)" \
-                  prefix=/usr \
-                  CURL_CONFIG=/usr/bin/curl-config \
-                  NO_TCLTK=YesPlease
-              '
-
-          fi
+              make -j"$(nproc)" \
+                prefix=/usr \
+                CURL_CONFIG=/usr/bin/curl-config \
+                NO_TCLTK=YesPlease
+            '
 
       # --------------------------------------------------
       # Install Git
       # --------------------------------------------------
 
       - name: Install Git
-        env:
-          TARGET_ARCH: ${{ matrix.arch }}
         run: |
           set -eux
 
@@ -338,59 +235,18 @@ jobs:
 
           mkdir -p "$STAGING"
 
-          if [[ "$TARGET_ARCH" == "arm64" ]]; then
+          sudo schroot -c git-build -u root -- \
+            env BUILD_DIR="$BUILD_DIR" STAGING="$STAGING" bash -c '
+              set -eux
 
-            sudo schroot -c git-build -u root -- \
-              env BUILD_DIR="$BUILD_DIR" STAGING="$STAGING" bash -c '
-                set -eux
+              cd "$BUILD_DIR"
 
-                cd "$BUILD_DIR"
-
-                export CC=aarch64-linux-gnu-gcc
-                export AR=aarch64-linux-gnu-ar
-                export RANLIB=aarch64-linux-gnu-ranlib
-                export STRIP=aarch64-linux-gnu-strip
-                export CROSS_COMPILE=aarch64-linux-gnu-
-
-                export PKG_CONFIG_LIBDIR=/usr/lib/aarch64-linux-gnu/pkgconfig:/usr/share/pkgconfig
-                export PKG_CONFIG_ALLOW_CROSS=1
-
-                export CFLAGS="-O2 -I/usr/include/aarch64-linux-gnu"
-                export CPPFLAGS="-I/usr/include/aarch64-linux-gnu"
-                export LDFLAGS="-L/usr/lib/aarch64-linux-gnu"
-
-                make install \
-                  prefix=/usr \
-                  DESTDIR="$STAGING" \
-                  CC="$CC" \
-                  AR="$AR" \
-                  RANLIB="$RANLIB" \
-                  STRIP="$STRIP" \
-                  CROSS_COMPILE="$CROSS_COMPILE" \
-                  CURL_CONFIG="$BUILD_DIR/curl-config-arm64" \
-                  NO_TCLTK=YesPlease
-              '
-
-          else
-
-            sudo schroot -c git-build -u root -- \
-              env BUILD_DIR="$BUILD_DIR" STAGING="$STAGING" bash -c '
-                set -eux
-
-                cd "$BUILD_DIR"
-
-                export CFLAGS="-O2"
-                export CPPFLAGS=""
-                export LDFLAGS=""
-
-                make install \
-                  prefix=/usr \
-                  DESTDIR="$STAGING" \
-                  CURL_CONFIG=/usr/bin/curl-config \
-                  NO_TCLTK=YesPlease
-              '
-
-          fi
+              make install \
+                prefix=/usr \
+                DESTDIR="$STAGING" \
+                CURL_CONFIG=/usr/bin/curl-config \
+                NO_TCLTK=YesPlease
+            '
 
           sudo chown -R runner:runner "$STAGING"
 
@@ -410,8 +266,10 @@ jobs:
             file staging/usr/bin/git | grep -q 'ARM aarch64'
           else
             file staging/usr/bin/git | grep -q 'x86-64'
-            staging/usr/bin/git --version
           fi
+
+          sudo schroot -c git-build -u root -- \
+            "$GITHUB_WORKSPACE/staging/usr/bin/git" --version
 
       # --------------------------------------------------
       # Verify linked libraries
