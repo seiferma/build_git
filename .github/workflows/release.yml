@@ -1,0 +1,74 @@
+
+name: Git Release
+
+on:
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build Git binaries
+    uses: ./.github/workflows/build.yml
+    permissions:
+      contents: read
+
+  release:
+    name: Publish GitHub Release
+    needs: build
+    runs-on: ubuntu-24.04
+
+    permissions:
+      contents: write
+
+    steps:
+
+      - name: Download build artifacts
+        uses: actions/download-artifact@v5
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Remove existing release assets
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GIT_VERSION: ${{ needs.build.outputs.git_version }}
+        run: |
+          set -eux
+
+          if gh release view "$GIT_VERSION" >/dev/null 2>&1; then
+
+            gh release view "$GIT_VERSION" \
+              --json assets \
+              --jq '.assets[].name' |
+            while IFS= read -r asset; do
+              [[ -n "$asset" ]] || continue
+
+              echo "Deleting existing asset: $asset"
+
+              gh release delete-asset \
+                "$GIT_VERSION" \
+                "$asset" \
+                --yes
+            done
+
+          else
+            echo "Release does not exist yet."
+          fi
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v3
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+          tag_name: ${{ needs.build.outputs.git_version }}
+          name: Git ${{ needs.build.outputs.git_version }}
+          target_commitish: ${{ github.sha }}
+          generate_release_notes: true
+          draft: false
+          prerelease: false
+          fail_on_unmatched_files: true
+          files: |
+            dist/*.tar.gz
